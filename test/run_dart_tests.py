@@ -43,8 +43,11 @@ def main() -> int:
         (work / "pubspec.yaml").write_text(PUBSPEC, encoding="utf-8")
         (work / "analysis_options.yaml").write_text(ANALYSIS_OPTIONS, encoding="utf-8")
         (work / "test").mkdir()
-        shutil.copy2(ROOT / "prebuilt.dart", work / "test" / "prebuilt.dart")
-        shutil.copy2(ROOT / "test" / "prebuilt_test.dart", work / "test" / "prebuilt_test.dart")
+        shutil.copy2(ROOT / "prebuilt.dart", work / "prebuilt.dart")
+        shutil.copy2(
+            ROOT / "test" / "prebuilt_test.dart.tmpl",
+            work / "test" / "prebuilt_test.dart",
+        )
 
         env = dict(os.environ)
         env["PREBUILT_PY_PATH"] = str(ROOT / "scripts" / "prebuilt.py")

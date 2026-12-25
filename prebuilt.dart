@@ -371,7 +371,8 @@ PrebuiltInputsDigest? computeInputsBlake3(
           segType == FileSystemEntityType.link) {
         return null;
       }
-      if (i < segments.length - 1 && segType != FileSystemEntityType.directory) {
+      if (i < segments.length - 1 &&
+          segType != FileSystemEntityType.directory) {
         return null;
       }
     }
@@ -638,20 +639,22 @@ bool _isAbiCompatible(CodeConfig code, PrebuiltRustConfig config) {
       if (requested.major <= 0) return true;
       final baseline = _parseVersionTuple(config.iosMin);
       if (baseline == null) return false;
-      return _compareVersionTuples(
-            (requested.major, requested.minor, requested.patch),
-            baseline,
-          ) >=
+      return _compareVersionTuples((
+            requested.major,
+            requested.minor,
+            requested.patch,
+          ), baseline) >=
           0;
     case OS.macOS:
       final requested = code.macOS.deploymentVersion;
       if (requested.major <= 0) return true;
       final baseline = _parseVersionTuple(config.macosMin);
       if (baseline == null) return false;
-      return _compareVersionTuples(
-            (requested.major, requested.minor, requested.patch),
-            baseline,
-          ) >=
+      return _compareVersionTuples((
+            requested.major,
+            requested.minor,
+            requested.patch,
+          ), baseline) >=
           0;
     case OS.android:
       return code.android.targetNdkApi >= config.androidApi;
@@ -736,9 +739,7 @@ Uri? _normalizeBaseUri(String raw, {required bool allowInsecureLoopback}) {
       parsed.userInfo.isNotEmpty) {
     return null;
   }
-  final normalized = trimmed.endsWith('/')
-      ? parsed
-      : Uri.tryParse('$trimmed/');
+  final normalized = trimmed.endsWith('/') ? parsed : Uri.tryParse('$trimmed/');
   if (normalized == null ||
       !_isAllowedUri(
         normalized,
@@ -1137,13 +1138,14 @@ Map<String, String> reproducibleCargoEnvironment({
 }
 
 /// Disables whole-program LTO for debug builds (`linkingEnabled == false`).
-Map<String, String> debugBuildCargoEnvironment({required bool linkingEnabled}) =>
-    linkingEnabled
-        ? const {}
-        : const {
-            'CARGO_PROFILE_RELEASE_LTO': 'false',
-            'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '16',
-          };
+Map<String, String> debugBuildCargoEnvironment({
+  required bool linkingEnabled,
+}) => linkingEnabled
+    ? const {}
+    : const {
+        'CARGO_PROFILE_RELEASE_LTO': 'false',
+        'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '16',
+      };
 
 /// Aligns `cc` and `rustc` on the app's Apple deployment target.
 Map<String, String> deploymentTargetEnvironment(BuildInput input) {
@@ -1271,7 +1273,22 @@ const _b3Iv = <int>[
 ];
 
 const _b3Permutation = <int>[
-  2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8,
+  2,
+  6,
+  3,
+  10,
+  7,
+  0,
+  4,
+  13,
+  1,
+  11,
+  12,
+  5,
+  9,
+  14,
+  15,
+  8,
 ];
 
 int _b3Rotr(int x, int n) => ((x >> n) | (x << (32 - n))) & _b3Mask;
@@ -1362,8 +1379,13 @@ final class _B3ChunkState {
   void update(List<int> input, int from, int to) {
     while (from < to) {
       if (blockLen == _b3BlockLen) {
-        cv = _b3Compress(cv, _b3Words(block), counter, _b3BlockLen, _startFlag)
-            .sublist(0, 8);
+        cv = _b3Compress(
+          cv,
+          _b3Words(block),
+          counter,
+          _b3BlockLen,
+          _startFlag,
+        ).sublist(0, 8);
         blocksCompressed++;
         block.fillRange(0, _b3BlockLen, 0);
         blockLen = 0;
