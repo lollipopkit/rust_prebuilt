@@ -157,7 +157,7 @@ jobs:
             --android-api "$ANDROID_API" \
             --ndk-version "$NDK_VERSION" \
             --github-output "$GITHUB_OUTPUT" \
-            "${extra[@]}"
+            ${extra[@]+"${extra[@]}"}
       - name: Check existing published batch
         id: check
         shell: bash
@@ -190,7 +190,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - id: macos-darwin
@@ -327,7 +327,7 @@ jobs:
             --targets "$TARGETS" \
             --out-dir "$RUNNER_TEMP/prebuilt-out" \
             --target-dir "$RUNNER_TEMP/cargo-target" \
-            "${extra[@]}"
+            ${extra[@]+"${extra[@]}"}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: prebuilt-${{ inputs.crate-name }}-${{ needs.prepare.outputs.hash16 }}-${{ matrix.id }}

@@ -509,10 +509,10 @@ def _build_env_for_target(
     rustflags: list[str] = []
     cargo_home = _resolve_cargo_home(env)
     if cargo_home:
-        rustflags.append(f"--remap-path-prefix={cargo_home.rstrip('/\\')}=/cargo")
-    rustflags.append(
-        f"--remap-path-prefix={str(package_root.resolve()).rstrip('/\\')}=/source"
-    )
+        trimmed_cargo = cargo_home.rstrip("/\\")
+        rustflags.append(f"--remap-path-prefix={trimmed_cargo}=/cargo")
+    trimmed_root = str(package_root.resolve()).rstrip("/\\")
+    rustflags.append(f"--remap-path-prefix={trimmed_root}=/source")
 
     if "-apple-" in target:
         rustflags.extend(["-C", "link-arg=-Wl,-headerpad_max_install_names"])
