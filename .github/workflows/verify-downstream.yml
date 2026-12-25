@@ -1,0 +1,40 @@
+name: Verify Downstream 12-Target Builds
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rage:
+    uses: ./.github/workflows/prebuilt-rust.yml
+    with:
+      prebuilt-ref: ${{ github.sha }}
+      source-repo: lollipopkit/rage
+      source-ref: main
+      crate-name: rage_ffi
+      dry-run: true
+
+  fl_pi_llm:
+    uses: ./.github/workflows/prebuilt-rust.yml
+    with:
+      prebuilt-ref: ${{ github.sha }}
+      source-repo: lollipopkit/fl_pi_llm
+      source-ref: main
+      package-root: fl_pi_llm
+      crate-path: rust
+      crate-name: fl_pi_llm
+      bindgen: true
+      dry-run: true
+
+  fl_lib:
+    uses: ./.github/workflows/prebuilt-rust.yml
+    with:
+      prebuilt-ref: ${{ github.sha }}
+      source-repo: lollipopkit/fl_lib
+      source-ref: main
+      crate-path: rust/ffi
+      crate-name: fl_lib_ffi
+      input-paths: rust
+      dry-run: true

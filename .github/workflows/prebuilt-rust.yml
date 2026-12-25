@@ -16,6 +16,14 @@ on:
         description: Repository providing prebuilt.py and prebuilt.dart
         type: string
         default: 'lollipopkit/rust_prebuilt'
+      source-repo:
+        description: Repository to build (defaults to caller repository; used for dry-run verification)
+        type: string
+        default: ''
+      source-ref:
+        description: Git ref in source-repo to build (defaults to current ref)
+        type: string
+        default: ''
       prebuilt-dart-path:
         description: Path to the tracked prebuilt.dart relative to package-root (verified byte-identical to upstream)
         type: string
@@ -80,17 +88,21 @@ on:
         description: Rebuild even if the current inputsBlake3 batch is already published
         type: boolean
         default: false
+      dry-run:
+        description: Build and verify all 12 targets + merge-sums without publishing a release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: prebuilt-rust-${{ github.repository }}-${{ inputs.crate-name }}
+  group: prebuilt-rust-${{ inputs.source-repo || github.repository }}-${{ inputs.crate-name }}-${{ inputs.dry-run }}
   cancel-in-progress: false
 
 jobs:
   prepare:
-    name: Compute inputsBlake3
+    name: Compute inputsBlake3 (${{ inputs.crate-name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -100,6 +112,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          repository: ${{ inputs.source-repo || github.repository }}
+          ref: ${{ inputs.source-ref }}
           persist-credentials: false
       - name: Checkout rust_prebuilt tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -167,9 +181,10 @@ jobs:
           HASH16: ${{ steps.hash.outputs.hash16 }}
           RELEASE_TAG: ${{ inputs.release-tag }}
           FORCE_REBUILD: ${{ inputs.force-rebuild }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
-          if [[ "$FORCE_REBUILD" == "true" ]]; then
+          if [[ "$FORCE_REBUILD" == "true" || "$DRY_RUN" == "true" ]]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -186,7 +201,7 @@ jobs:
           fi
 
   build:
-    name: Build (${{ matrix.id }})
+    name: Build (${{ inputs.crate-name }} / ${{ matrix.id }})
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
     strategy:
@@ -232,6 +247,8 @@ jobs:
           git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          repository: ${{ inputs.source-repo || github.repository }}
+          ref: ${{ inputs.source-ref }}
           persist-credentials: false
       - name: Checkout rust_prebuilt tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -338,13 +355,13 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish rolling pre-release
+    name: Publish rolling pre-release (${{ inputs.crate-name }})
     needs: [prepare, build]
     if: needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
-      group: prebuilt-rust-publish-${{ github.repository }}-${{ inputs.release-tag }}
+      group: prebuilt-rust-publish-${{ inputs.source-repo || github.repository }}-${{ inputs.release-tag }}-${{ inputs.dry-run }}
       cancel-in-progress: false
     permissions:
       contents: write
@@ -369,12 +386,17 @@ jobs:
           HASH16: ${{ needs.prepare.outputs.hash16 }}
           RELEASE_TAG: ${{ inputs.release-tag }}
           KEEP_BATCHES: ${{ inputs.keep-batches }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
           python3 .rust_prebuilt_tools/scripts/prebuilt.py merge-sums \
             --in-dir "$RUNNER_TEMP/prebuilt-in" \
             --out-dir "$RUNNER_TEMP/prebuilt-dist" \
             --require-all-targets
+          if [[ "$DRY_RUN" == "true" ]]; then
+            cat "$RUNNER_TEMP/prebuilt-dist/${CRATE_NAME}-${HASH16}-BLAKE3SUMS"
+            exit 0
+          fi
           python3 .rust_prebuilt_tools/scripts/prebuilt.py publish \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$RELEASE_TAG" \
