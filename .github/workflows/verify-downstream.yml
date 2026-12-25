@@ -13,6 +13,7 @@ jobs:
       prebuilt-ref: ${{ github.sha }}
       source-repo: lollipopkit/rage
       source-ref: main
+      prebuilt-dart-path: tool/prebuilt.dart
       crate-name: rage_ffi
       dry-run: true
 
