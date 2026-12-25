@@ -12,7 +12,7 @@ const prebuiltFormatVersion = 'rust-prebuilt-v1';
 
 /// Default ABI baselines built by `.github/workflows/prebuilt-rust.yml`.
 const defaultPrebuiltIosMin = '15.0';
-const defaultPrebuiltMacosMin = '13.0';
+const defaultPrebuiltMacosMin = '12.0';
 const defaultPrebuiltAndroidApi = 24;
 const defaultPrebuiltNdkVersion = '28.2.13676358';
 

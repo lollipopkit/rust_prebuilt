@@ -47,7 +47,7 @@ on:
       macos-min:
         description: Minimum macOS deployment target
         type: string
-        default: '13.0'
+        default: '12.0'
       android-api:
         description: Android NDK API level
         type: number
