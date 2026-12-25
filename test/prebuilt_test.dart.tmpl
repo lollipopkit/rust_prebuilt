@@ -123,12 +123,6 @@ void main() {
     );
     final dartResult = computeInputsBlake3(temp, config);
     expect(dartResult, isNotNull);
-    // Directories include `rust/` and `rust/src/` with trailing slash
-    expect(dartResult!.directories.length, equals(2));
-    expect(
-      dartResult.directories.every((u) => u.path.endsWith('/')),
-      isTrue,
-    );
 
     final py = Process.runSync(pyExe, <String>[
       pyPath,
@@ -142,7 +136,7 @@ void main() {
     ]);
     expect(py.exitCode, equals(0), reason: '${py.stderr}');
     final decoded = jsonDecode(py.stdout as String) as Map<String, Object?>;
-    expect(dartResult.digest, equals(decoded['inputs_blake3']));
+    expect(dartResult!.digest, equals(decoded['inputs_blake3']));
     expect(dartResult.hash16, equals(decoded['hash16']));
     expect(dartResult.files.length, equals(decoded['file_count']));
   });
@@ -199,7 +193,7 @@ void main() {
     }
   });
 
-  test('fetches, verifies, caches, and emits canonical CodeAsset with dir deps', () async {
+  test('fetches, verifies, caches, and emits canonical CodeAsset with file deps only', () async {
     final temp = Directory.systemTemp.createTempSync('rust_prebuilt_http_');
     addTearDown(() => temp.deleteSync(recursive: true));
     final pkgDir = _createSamplePackage(
@@ -279,8 +273,9 @@ void main() {
     expect(asset.linkMode, isA<DynamicLoadingBundled>());
     expect(asset.file!.pathSegments.last, equals('libdemo_ffi.dylib'));
     expect(File.fromUri(asset.file!).readAsBytesSync(), equals(rawBinary));
-    // 3 files + 2 traversed directories
-    expect(built.dependencies.length, equals(5));
+    // Only file dependencies (no directory URIs that trigger hooks_runner TracingDirectory.wrapLink crash)
+    expect(built.dependencies.length, equals(3));
+    expect(built.dependencies.every((u) => !u.path.endsWith('/')), isTrue);
 
     // Second invocation must hit local cache with zero HTTP requests
     final output2 = BuildOutputBuilder();
