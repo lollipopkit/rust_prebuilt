@@ -1,0 +1,348 @@
+# Reusable workflow for building and publishing prebuilt Rust native libraries.
+# SECURITY: Call ONLY from trusted events (`push` on protected branches or
+# `workflow_dispatch`). Never invoke from `pull_request_target`, because
+# `publish` holds `contents: write` and executes scripts checked out from the
+# caller repository.
+name: Prebuilt Rust Libraries
+
+on:
+  workflow_call:
+    inputs:
+      package-root:
+        description: Dart package root relative to repository root
+        type: string
+        default: '.'
+      crate-path:
+        description: Rust crate directory relative to package-root
+        type: string
+        default: 'rust'
+      crate-name:
+        description: Cargo package name
+        type: string
+        required: true
+      lib-name:
+        description: Shared library stem (defaults to crate-name)
+        type: string
+        default: ''
+      input-paths:
+        description: Comma-separated paths relative to package-root hashed into inputsBlake3
+        type: string
+        default: 'rust'
+      features:
+        description: Comma-separated Cargo features
+        type: string
+        default: ''
+      default-features:
+        description: Enable Cargo default features
+        type: boolean
+        default: true
+      bindgen:
+        description: Supply iOS/Android clang sysroot args for bindgen
+        type: boolean
+        default: false
+      ios-min:
+        description: Minimum iOS deployment target
+        type: string
+        default: '15.0'
+      macos-min:
+        description: Minimum macOS deployment target
+        type: string
+        default: '13.0'
+      android-api:
+        description: Android NDK API level
+        type: number
+        default: 24
+      ndk-version:
+        description: Pinned Android NDK version
+        type: string
+        default: '28.2.13676358'
+      keep-batches:
+        description: Number of recent input-hash batches to retain per crate
+        type: number
+        default: 5
+      release-tag:
+        description: Rolling pre-release tag name
+        type: string
+        default: 'prebuilt'
+      prebuilt-script-path:
+        description: Path to prebuilt.py relative to repository root
+        type: string
+        default: 'hook/prebuilt/scripts/prebuilt.py'
+      force-rebuild:
+        description: Rebuild even if the current inputsBlake3 batch is already published
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prebuilt-rust-${{ github.repository }}-${{ inputs.crate-name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Compute inputsBlake3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      inputs_blake3: ${{ steps.hash.outputs.inputs_blake3 }}
+      hash16: ${{ steps.hash.outputs.hash16 }}
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Compute inputsBlake3
+        id: hash
+        shell: bash
+        env:
+          PREBUILT_SCRIPT: ${{ inputs.prebuilt-script-path }}
+          PACKAGE_ROOT: ${{ inputs.package-root }}
+          CRATE_NAME: ${{ inputs.crate-name }}
+          LIB_NAME: ${{ inputs.lib-name }}
+          INPUT_PATHS: ${{ inputs.input-paths }}
+          FEATURES: ${{ inputs.features }}
+          DEFAULT_FEATURES: ${{ inputs.default-features }}
+          IOS_MIN: ${{ inputs.ios-min }}
+          MACOS_MIN: ${{ inputs.macos-min }}
+          ANDROID_API: ${{ inputs.android-api }}
+          NDK_VERSION: ${{ inputs.ndk-version }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [[ "$DEFAULT_FEATURES" != "true" ]]; then
+            extra+=(--no-default-features)
+          fi
+          python3 "$PREBUILT_SCRIPT" compute-hash \
+            --package-root "$PACKAGE_ROOT" \
+            --crate-name "$CRATE_NAME" \
+            --lib-name "$LIB_NAME" \
+            --input-paths "$INPUT_PATHS" \
+            --features "$FEATURES" \
+            --ios-min "$IOS_MIN" \
+            --macos-min "$MACOS_MIN" \
+            --android-api "$ANDROID_API" \
+            --ndk-version "$NDK_VERSION" \
+            --github-output "$GITHUB_OUTPUT" \
+            "${extra[@]}"
+      - name: Check existing published batch
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREBUILT_SCRIPT: ${{ inputs.prebuilt-script-path }}
+          CRATE_NAME: ${{ inputs.crate-name }}
+          HASH16: ${{ steps.hash.outputs.hash16 }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          FORCE_REBUILD: ${{ inputs.force-rebuild }}
+        run: |
+          set -euo pipefail
+          if [[ "$FORCE_REBUILD" == "true" ]]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 "$PREBUILT_SCRIPT" check-published \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --crate-name "$CRATE_NAME" \
+            --hash16 "$HASH16" \
+            --github-output "$GITHUB_OUTPUT"
+          if grep -q '^published=true$' "$GITHUB_OUTPUT"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build (${{ matrix.id }})
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - id: macos-darwin
+            os: macos-15
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            kind: apple
+          - id: macos-ios
+            os: macos-15
+            targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+            kind: apple
+          - id: android
+            os: ubuntu-24.04
+            targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+            kind: android
+          - id: linux-x64
+            os: ubuntu-22.04
+            targets: x86_64-unknown-linux-gnu
+            kind: linux
+          - id: linux-arm64
+            os: ubuntu-22.04-arm
+            targets: aarch64-unknown-linux-gnu
+            kind: linux
+          - id: windows-x64
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+            kind: windows
+          - id: windows-arm64
+            os: windows-11-arm
+            targets: aarch64-pc-windows-msvc
+            kind: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Preserve LF line endings on Windows
+        if: matrix.kind == 'windows'
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Install Linux build tools
+        if: matrix.kind == 'linux'
+        shell: bash
+        env:
+          NEEDS_BINDGEN: ${{ inputs.bindgen }}
+        run: |
+          set -euo pipefail
+          pkgs=(build-essential cmake)
+          if [[ "$NEEDS_BINDGEN" == "true" ]]; then
+            pkgs+=(libclang-dev)
+          fi
+          sudo apt-get update
+          sudo apt-get install -y "${pkgs[@]}"
+      - name: Install Android NDK and build tools
+        if: matrix.kind == 'android'
+        shell: bash
+        env:
+          NDK_VERSION: ${{ inputs.ndk-version }}
+          NEEDS_BINDGEN: ${{ inputs.bindgen }}
+        run: |
+          set -euo pipefail
+          pkgs=(cmake)
+          if [[ "$NEEDS_BINDGEN" == "true" ]]; then
+            pkgs+=(libclang-dev)
+          fi
+          sudo apt-get update
+          sudo apt-get install -y "${pkgs[@]}"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "$SDK_ROOT/ndk/$NDK_VERSION" ]]; then
+            SDKMANAGER="$(command -v sdkmanager || echo "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager")"
+            (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;$NDK_VERSION" >/dev/null
+          fi
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Ensure Python is available on Windows
+        if: matrix.kind == 'windows'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Build and compress targets
+        shell: bash
+        env:
+          PREBUILT_SCRIPT: ${{ inputs.prebuilt-script-path }}
+          PACKAGE_ROOT: ${{ inputs.package-root }}
+          CRATE_PATH: ${{ inputs.crate-path }}
+          CRATE_NAME: ${{ inputs.crate-name }}
+          LIB_NAME: ${{ inputs.lib-name }}
+          INPUT_PATHS: ${{ inputs.input-paths }}
+          FEATURES: ${{ inputs.features }}
+          DEFAULT_FEATURES: ${{ inputs.default-features }}
+          BINDGEN: ${{ inputs.bindgen }}
+          IOS_MIN: ${{ inputs.ios-min }}
+          MACOS_MIN: ${{ inputs.macos-min }}
+          ANDROID_API: ${{ inputs.android-api }}
+          NDK_VERSION: ${{ inputs.ndk-version }}
+          EXPECTED_HASH: ${{ needs.prepare.outputs.inputs_blake3 }}
+          TARGETS: ${{ matrix.targets }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          if [[ "$KIND" == "windows" ]]; then
+            PY=python
+          elif python3 --version >/dev/null 2>&1; then
+            PY=python3
+          else
+            PY=python
+          fi
+          extra=()
+          if [[ "$DEFAULT_FEATURES" != "true" ]]; then
+            extra+=(--no-default-features)
+          fi
+          if [[ "$BINDGEN" == "true" ]]; then
+            extra+=(--bindgen)
+          fi
+          "$PY" "$PREBUILT_SCRIPT" build \
+            --package-root "$PACKAGE_ROOT" \
+            --crate-path "$CRATE_PATH" \
+            --crate-name "$CRATE_NAME" \
+            --lib-name "$LIB_NAME" \
+            --input-paths "$INPUT_PATHS" \
+            --features "$FEATURES" \
+            --ios-min "$IOS_MIN" \
+            --macos-min "$MACOS_MIN" \
+            --android-api "$ANDROID_API" \
+            --ndk-version "$NDK_VERSION" \
+            --expected-hash "$EXPECTED_HASH" \
+            --targets "$TARGETS" \
+            --out-dir "$RUNNER_TEMP/prebuilt-out" \
+            --target-dir "$RUNNER_TEMP/cargo-target" \
+            "${extra[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: prebuilt-${{ inputs.crate-name }}-${{ needs.prepare.outputs.hash16 }}-${{ matrix.id }}
+          path: |
+            ${{ runner.temp }}/prebuilt-out/*.gz
+            ${{ runner.temp }}/prebuilt-out/*.meta.json
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish rolling pre-release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: prebuilt-rust-publish-${{ github.repository }}-${{ inputs.release-tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: prebuilt-${{ inputs.crate-name }}-${{ needs.prepare.outputs.hash16 }}-*
+          path: ${{ runner.temp }}/prebuilt-in
+          merge-multiple: true
+      - name: Merge BLAKE3SUMS and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREBUILT_SCRIPT: ${{ inputs.prebuilt-script-path }}
+          CRATE_NAME: ${{ inputs.crate-name }}
+          HASH16: ${{ needs.prepare.outputs.hash16 }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          KEEP_BATCHES: ${{ inputs.keep-batches }}
+        run: |
+          set -euo pipefail
+          python3 "$PREBUILT_SCRIPT" merge-sums \
+            --in-dir "$RUNNER_TEMP/prebuilt-in" \
+            --out-dir "$RUNNER_TEMP/prebuilt-dist" \
+            --require-all-targets
+          python3 "$PREBUILT_SCRIPT" publish \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --crate-name "$CRATE_NAME" \
+            --hash16 "$HASH16" \
+            --dist-dir "$RUNNER_TEMP/prebuilt-dist" \
+            --keep-batches "$KEEP_BATCHES" \
+            --commit-sha "$GITHUB_SHA"
