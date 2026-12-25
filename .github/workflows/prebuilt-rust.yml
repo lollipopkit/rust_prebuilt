@@ -8,6 +8,18 @@ name: Prebuilt Rust Libraries
 on:
   workflow_call:
     inputs:
+      prebuilt-ref:
+        description: Commit SHA or tag of lollipopkit/rust_prebuilt to check out (pin to the same SHA as `uses:`)
+        type: string
+        required: true
+      prebuilt-repo:
+        description: Repository providing prebuilt.py and prebuilt.dart
+        type: string
+        default: 'lollipopkit/rust_prebuilt'
+      prebuilt-dart-path:
+        description: Path to the tracked prebuilt.dart relative to package-root (verified byte-identical to upstream)
+        type: string
+        default: 'hook/prebuilt.dart'
       package-root:
         description: Dart package root relative to repository root
         type: string
@@ -64,10 +76,6 @@ on:
         description: Rolling pre-release tag name
         type: string
         default: 'prebuilt'
-      prebuilt-script-path:
-        description: Path to prebuilt.py relative to repository root
-        type: string
-        default: 'hook/prebuilt/scripts/prebuilt.py'
       force-rebuild:
         description: Rebuild even if the current inputsBlake3 batch is already published
         type: boolean
@@ -92,13 +100,36 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          submodules: recursive
           persist-credentials: false
+      - name: Checkout rust_prebuilt tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ inputs.prebuilt-repo }}
+          ref: ${{ inputs.prebuilt-ref }}
+          path: .rust_prebuilt_tools
+          persist-credentials: false
+      - name: Verify tracked prebuilt.dart matches pinned rust_prebuilt
+        shell: bash
+        env:
+          PACKAGE_ROOT: ${{ inputs.package-root }}
+          PREBUILT_DART_PATH: ${{ inputs.prebuilt-dart-path }}
+        run: |
+          set -euo pipefail
+          caller_file="${PACKAGE_ROOT}/${PREBUILT_DART_PATH}"
+          upstream_file=".rust_prebuilt_tools/prebuilt.dart"
+          if [[ ! -f "$caller_file" ]]; then
+            echo "::error::Missing tracked prebuilt client at ${caller_file}"
+            exit 1
+          fi
+          if ! cmp -s "$caller_file" "$upstream_file"; then
+            echo "::error::${caller_file} drifted from ${upstream_file}; sync it from rust_prebuilt."
+            diff -u "$upstream_file" "$caller_file" || true
+            exit 1
+          fi
       - name: Compute inputsBlake3
         id: hash
         shell: bash
         env:
-          PREBUILT_SCRIPT: ${{ inputs.prebuilt-script-path }}
           PACKAGE_ROOT: ${{ inputs.package-root }}
           CRATE_NAME: ${{ inputs.crate-name }}
           LIB_NAME: ${{ inputs.lib-name }}
@@ -115,7 +146,7 @@ jobs:
           if [[ "$DEFAULT_FEATURES" != "true" ]]; then
             extra+=(--no-default-features)
           fi
-          python3 "$PREBUILT_SCRIPT" compute-hash \
+          python3 .rust_prebuilt_tools/scripts/prebuilt.py compute-hash \
             --package-root "$PACKAGE_ROOT" \
             --crate-name "$CRATE_NAME" \
             --lib-name "$LIB_NAME" \
@@ -132,7 +163,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          PREBUILT_SCRIPT: ${{ inputs.prebuilt-script-path }}
           CRATE_NAME: ${{ inputs.crate-name }}
           HASH16: ${{ steps.hash.outputs.hash16 }}
           RELEASE_TAG: ${{ inputs.release-tag }}
@@ -143,7 +173,7 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          python3 "$PREBUILT_SCRIPT" check-published \
+          python3 .rust_prebuilt_tools/scripts/prebuilt.py check-published \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$RELEASE_TAG" \
             --crate-name "$CRATE_NAME" \
@@ -202,7 +232,13 @@ jobs:
           git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          submodules: recursive
+          persist-credentials: false
+      - name: Checkout rust_prebuilt tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ inputs.prebuilt-repo }}
+          ref: ${{ inputs.prebuilt-ref }}
+          path: .rust_prebuilt_tools
           persist-credentials: false
       - name: Install Linux build tools
         if: matrix.kind == 'linux'
@@ -245,7 +281,6 @@ jobs:
       - name: Build and compress targets
         shell: bash
         env:
-          PREBUILT_SCRIPT: ${{ inputs.prebuilt-script-path }}
           PACKAGE_ROOT: ${{ inputs.package-root }}
           CRATE_PATH: ${{ inputs.crate-path }}
           CRATE_NAME: ${{ inputs.crate-name }}
@@ -277,7 +312,7 @@ jobs:
           if [[ "$BINDGEN" == "true" ]]; then
             extra+=(--bindgen)
           fi
-          "$PY" "$PREBUILT_SCRIPT" build \
+          "$PY" .rust_prebuilt_tools/scripts/prebuilt.py build \
             --package-root "$PACKAGE_ROOT" \
             --crate-path "$CRATE_PATH" \
             --crate-name "$CRATE_NAME" \
@@ -314,9 +349,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Checkout rust_prebuilt tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          submodules: recursive
+          repository: ${{ inputs.prebuilt-repo }}
+          ref: ${{ inputs.prebuilt-ref }}
+          path: .rust_prebuilt_tools
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -327,18 +365,17 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          PREBUILT_SCRIPT: ${{ inputs.prebuilt-script-path }}
           CRATE_NAME: ${{ inputs.crate-name }}
           HASH16: ${{ needs.prepare.outputs.hash16 }}
           RELEASE_TAG: ${{ inputs.release-tag }}
           KEEP_BATCHES: ${{ inputs.keep-batches }}
         run: |
           set -euo pipefail
-          python3 "$PREBUILT_SCRIPT" merge-sums \
+          python3 .rust_prebuilt_tools/scripts/prebuilt.py merge-sums \
             --in-dir "$RUNNER_TEMP/prebuilt-in" \
             --out-dir "$RUNNER_TEMP/prebuilt-dist" \
             --require-all-targets
-          python3 "$PREBUILT_SCRIPT" publish \
+          python3 .rust_prebuilt_tools/scripts/prebuilt.py publish \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$RELEASE_TAG" \
             --crate-name "$CRATE_NAME" \
